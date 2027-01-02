@@ -1435,7 +1435,8 @@ def _main_impl(audit_state: _AuditState) -> int:
             # rules, EPSS tiering and scoring, so the model reasons over exactly
             # the finding set the user will see - not a raw dump, and not
             # findings the team has already waived.
-            if run_ai and ai_file_content:
+            # ai_ok is already False when the secrets in the file could not be masked.
+            if run_ai and ai_ok is not False and ai_file_content:
                 output.section("AI correlation and triage")
                 ai_findings, ai_ok = _run_ai_correlation(
                     output, ai_file_content, ai_file_type, results, compose_data

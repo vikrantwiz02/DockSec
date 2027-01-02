@@ -298,7 +298,7 @@ def test_random_files_leak_no_secret_and_keep_the_rest(seed):
 class TestCommandLine:
     """What leaves the machine when the AI pass runs on a Compose file."""
 
-    def _run(self, tmp_path, text, *options):
+    def _run(self, tmp_path, text, *options, correlation=None):
         compose = tmp_path / "compose.yaml"
         compose.write_text(text, encoding="utf-8")
         skipped = {"skipped": True, "success": True, "output": ""}
@@ -315,7 +315,9 @@ class TestCommandLine:
             patch.dict("os.environ"),
             patch("docksec.docker_scanner.DockerSecurityScanner._check_tools", return_value=[]),
             patch("docksec.compose_scanner.ComposeOrchestrator") as orchestrator,
-            patch("docksec.cli._run_ai_correlation", return_value=(None, True)) as model,
+            patch(
+                "docksec.cli._run_ai_correlation", side_effect=correlation, return_value=(None, True)
+            ) as model,
         ):
             orchestrator.return_value.run_full_scan.return_value = scan
             code = cli._main_impl(cli._AuditState())
@@ -331,13 +333,19 @@ class TestCommandLine:
         _, model = self._run(tmp_path, LEAKS["flow mapping"], "--no-redact")
         assert model.call_args.args[1] == LEAKS["flow mapping"]
 
-    def test_file_that_cannot_be_masked_is_not_sent(self, tmp_path, capsys):
-        text = "services:\n  api: {environment: {DB_PASSWORD: zQ7xHunter}\n"
-        code, model = self._run(tmp_path, text)
+    @pytest.mark.parametrize("text, called", [
+        ("services:\n  api: {environment: {DB_PASSWORD: zQ7xHunter}\n", False),
+        (LEAKS["flow mapping"], True),
+    ], ids=["invalid YAML", "valid YAML"])
+    def test_file_that_cannot_be_masked_is_not_sent(self, tmp_path, capsys, text, called):
+        # The AI step itself is real here, and only the provider is replaced.
+        with patch("docksec.utils.get_llm", side_effect=RuntimeError("no provider")) as provider:
+            code, _ = self._run(tmp_path, text, correlation=cli._run_ai_correlation)
+        assert provider.called is called
         assert code == 3
-        model.assert_not_called()
         shown = capsys.readouterr()
-        assert "AI analysis skipped" in shown.out
+        assert ("AI analysis skipped" in shown.out) is not called
+        assert "AI analysis did not run" in shown.out
         assert SECRET not in shown.out + shown.err
 
 
