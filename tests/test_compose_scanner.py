@@ -2002,3 +2002,111 @@ def test_an_image_only_service_with_a_missing_image_is_tried_once(tmp_path, monk
 
     assert scanner.call_count == 1
     assert [entry["service"] for entry in results["failed_services"]] == ["app"]
+
+
+@pytest.mark.parametrize("settings, rule, reported", [
+    ("user: !reset null", "compose-no-non-root-user", True),
+    ("user: !override root", "compose-no-non-root-user", True),
+    ("user: !override '1000'", "compose-no-non-root-user", False),
+    ("network_mode: !override host", "compose-host-network", True),
+    ("pid: !override host", "compose-host-namespace", True),
+    ("privileged: !override true", "compose-privileged", True),
+    ("privileged: !override false", "compose-privileged", False),
+    ("read_only: !override true", "compose-writable-root-fs", False),
+    ("cap_add: !override [SYS_ADMIN]", "compose-dangerous-capabilities", True),
+    ("cap_add: !reset [SYS_ADMIN]", "compose-dangerous-capabilities", False),
+    ("cap_add: [!reset SYS_ADMIN, CHOWN]", "compose-dangerous-capabilities", False),
+    ("cap_add: [!override SYS_ADMIN]", "compose-dangerous-capabilities", True),
+    ("environment: {DB_PASSWORD: !override secret}", "compose-plaintext-secret-env", True),
+    ("environment: {DB_PASSWORD: !reset secret}", "compose-plaintext-secret-env", False),
+    # After a tag, Compose reads null as text. Without one, it is a variable of the shell.
+    ("environment: {DB_PASSWORD: !override 'null'}", "compose-plaintext-secret-env", True),
+    ("environment: {DB_PASSWORD: !override null}", "compose-plaintext-secret-env", True),
+    ("environment: {DB_PASSWORD: null}", "compose-plaintext-secret-env", False),
+    ("environment: {DB_PASSWORD: !override '[x'}", "compose-plaintext-secret-env", True),
+    # !reset removes only the own value, not the one from a "<<" merge.
+    ("<<: {privileged: true}\n    privileged: !reset false", "compose-privileged", True),
+    ("<<: {user: !reset null}", "compose-no-non-root-user", True),
+    ("<<: !reset {privileged: true}", "compose-privileged", False),
+    # Compose does not look for tags inside a value that has !override.
+    ("cap_add: !override [!reset SYS_ADMIN]", "compose-dangerous-capabilities", True),
+    ("environment: !override {DB_PASSWORD: !reset secret}", "compose-plaintext-secret-env", True),
+    ("environment: {DB_PASSWORD: !override ...}", "compose-plaintext-secret-env", True),
+    ("environment: {DB_PASSWORD: !override 2027-02-30}", "compose-plaintext-secret-env", True),
+    ("environment: {DB_PASSWORD: !override ---}", "compose-plaintext-secret-env", True),
+])
+def test_compose_tags_are_resolved(tmp_path, settings, rule, reported):
+    compose = tmp_path / "compose.yaml"
+    compose.write_text(f"services:\n  web:\n    image: nginx:1.27\n    {settings}\n")
+    scanner = ComposeScanner(str(compose))
+    assert scanner.parse()
+    assert (rule in {finding["VulnerabilityID"] for finding in scanner.scan()}) is reported
+
+
+def test_compose_tag_behind_an_alias_works_wherever_it_is_used(tmp_path):
+    compose = tmp_path / "compose.yaml"
+    compose.write_text(
+        "x-user: &user !reset '1000'\n"
+        "services:\n  web:\n    image: nginx:1.27\n    user: *user\n"
+        "  api:\n    image: nginx:1.27\n    user: *user\n"
+    )
+    scanner = ComposeScanner(str(compose))
+    assert scanner.parse()
+    assert [s for s, config in scanner.get_services().items() if "user" in config] == []
+
+
+def test_compose_tag_first_seen_inside_an_override_still_works_outside(tmp_path):
+    compose = tmp_path / "compose.yaml"
+    compose.write_text(
+        "x-base: !override {user: &user !reset '1000', caps: &caps [!reset SYS_ADMIN]}\n"
+        "services:\n  web:\n    image: nginx:1.27\n    user: *user\n    cap_add: *caps\n"
+    )
+    scanner = ComposeScanner(str(compose))
+    assert scanner.parse()
+    assert scanner.data["services"]["web"] == {"image": "nginx:1.27", "cap_add": []}
+
+
+def test_compose_tags_take_no_extra_time_with_nested_merges(tmp_path):
+    # Each level uses the one before it twice, so following every use never ends.
+    levels = [f"x-{i}: &a{i} {{<<: [*a{i - 1}, *a{i - 1}]}}\n" for i in range(1, 60)]
+    compose = tmp_path / "compose.yaml"
+    compose.write_text(
+        "x-0: &a0 {user: !override root}\n" + "".join(levels)
+        + "services:\n  web:\n    image: nginx:1.27\n    <<: *a59\n"
+    )
+    scanner = ComposeScanner(str(compose))
+    assert scanner.parse()
+    assert scanner.data["services"]["web"]["user"] == "root"
+
+
+def test_chains_resolve_compose_tags_like_the_rules(tmp_path):
+    compose = tmp_path / "compose.yaml"
+    compose.write_text(
+        "services:\n  web:\n    image: nginx:1.27\n    <<: !reset {privileged: true}\n"
+        "    cap_add: !override [!reset SYS_ADMIN]\n    user: !reset root\n"
+    )
+    scanner = ComposeScanner(str(compose))
+    assert scanner.parse()
+    expected = {"image": "nginx:1.27", "cap_add": ["SYS_ADMIN"]}
+    assert scanner.data["services"]["web"] == expected
+    assert cli._load_compose_topology(str(compose))["services"]["web"] == expected
+
+
+def test_compose_reset_on_the_whole_file_is_an_error(tmp_path):
+    compose = tmp_path / "compose.yaml"
+    compose.write_text("!reset\nservices: {web: {image: 'nginx:1.27'}}\n")
+    assert not ComposeScanner(str(compose)).parse()
+
+
+def test_compose_tags_do_not_move_findings_to_another_line(tmp_path):
+    compose = tmp_path / "compose.yaml"
+    compose.write_text(
+        "x-off: !reset null\n"
+        "services:\n  web:\n    image: nginx:1.27\n"
+        "    volumes: !override\n      - /etc:/e\n"
+    )
+    scanner = ComposeScanner(str(compose))
+    assert scanner.parse()
+    targets = {finding["VulnerabilityID"]: finding["Target"] for finding in scanner.scan()}
+    assert targets["compose-sensitive-host-mount"] == "compose.yaml:web:5"
+    assert targets["compose-missing-healthcheck"] == "compose.yaml:web:4"

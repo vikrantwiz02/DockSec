@@ -18,6 +18,7 @@ from docksec.chains import (
     _normalize_posix_path,
     _parse_volume,
 )
+from docksec.compose_files import ComposeComposer
 from docksec.dockerfile import final_user
 from docksec.enums import Severity
 from docksec.provenance import DockerfileError
@@ -127,6 +128,7 @@ class ComposeScanner:
     def __init__(self, compose_path: str):
         self.compose_path = Path(compose_path).resolve()
         self.yaml = YAML()
+        self.yaml.Composer = ComposeComposer
         self.yaml.preserve_quotes = True
         self.yaml.allow_duplicate_keys = True
         self.data = None
