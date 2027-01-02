@@ -313,6 +313,7 @@ class TestCommandLine:
             patch("docksec.output._console", None),
             patch.dict("docksec.output._state"),
             patch.dict("os.environ"),
+            patch("docksec.docker_scanner.DockerSecurityScanner._check_tools", return_value=[]),
             patch("docksec.compose_scanner.ComposeOrchestrator") as orchestrator,
             patch("docksec.cli._run_ai_correlation", return_value=(None, True)) as model,
         ):
@@ -336,6 +337,7 @@ class TestCommandLine:
         assert code == 3
         model.assert_not_called()
         shown = capsys.readouterr()
+        assert "AI analysis skipped" in shown.out
         assert SECRET not in shown.out + shown.err
 
 
