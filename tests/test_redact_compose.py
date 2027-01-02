@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from ruamel.yaml import YAML
 
+from docksec import cli
 from docksec.redact import REDACTED, redact_content
 from docksec.redact_compose import redact_compose_content
 
@@ -145,12 +146,12 @@ def test_only_the_secret_is_masked():
 
 @pytest.mark.parametrize("text", [
     # Names of secrets and paths to them are not secret.
-    "services:\n  api:\n    secrets: [db_password, api_token]\n"
+    "services:\n  api:\n    secrets: [db_password, api_token]\n" +
     "secrets:\n  db_password: {file: ./db.txt}\n  api_token:\n    environment: API_TOKEN\n",
     "services:\n  api:\n    secrets:\n      - source: db_password\n        target: pw\n",
     "services:\n  api:\n    build: {context: ., secrets: [npm_token]}\n",
     # A service or a network can have a name that looks like a secret.
-    "services:\n  auth:\n    image: nginx\n    ports: ['80:80']\n"
+    "services:\n  auth:\n    image: nginx\n    ports: ['80:80']\n" +
     "  web:\n    depends_on: {auth: {condition: service_healthy}}\n    networks: [auth]\n",
     # References and empty values hold no secret.
     "services:\n  api:\n    environment: {DB_PASSWORD: '${DB_PASSWORD}', API_KEY: '', TOKEN: }\n",
@@ -298,8 +299,6 @@ class TestCommandLine:
     """What leaves the machine when the AI pass runs on a Compose file."""
 
     def _run(self, tmp_path, text, *options):
-        from docksec import cli
-
         compose = tmp_path / "compose.yaml"
         compose.write_text(text, encoding="utf-8")
         skipped = {"skipped": True, "success": True, "output": ""}
@@ -310,6 +309,10 @@ class TestCommandLine:
         argv = ["docksec", "--compose", str(compose), "--no-epss", "--no-kev", "--output-dir", str(tmp_path), *options]
         with (
             patch("sys.argv", argv),
+            # The command sets these. Put them back for the other tests.
+            patch("docksec.output._console", None),
+            patch.dict("docksec.output._state"),
+            patch.dict("os.environ"),
             patch("docksec.compose_scanner.ComposeOrchestrator") as orchestrator,
             patch("docksec.cli._run_ai_correlation", return_value=(None, True)) as model,
         ):
