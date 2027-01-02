@@ -1170,8 +1170,23 @@ def _main_impl(audit_state: _AuditState) -> int:
         # Keys stay visible so the model can still flag exposed credentials;
         # the secret material itself is masked.
         if not args.no_redact:
-            from docksec.redact import redact_content
-            ai_file_content, redacted_count = redact_content(ai_file_content)
+            redacted_count = 0
+            if run_compose_analysis:
+                from docksec.redact_compose import redact_compose_content
+                try:
+                    ai_file_content, redacted_count = redact_compose_content(ai_file_content)
+                except ValueError as exc:
+                    # Its secrets cannot be found, so it must not be sent.
+                    audit_state.set_error("AI analysis failed")
+                    output.warn(
+                        f"AI analysis skipped: secrets in {args.compose} cannot be "
+                        f"masked because {exc}"
+                    )
+                    ai_file_content = ""
+                    ai_ok = False
+            else:
+                from docksec.redact import redact_content
+                ai_file_content, redacted_count = redact_content(ai_file_content)
             if redacted_count:
                 output.info(
                     f"Masked {redacted_count} secret-looking value(s) before AI analysis "

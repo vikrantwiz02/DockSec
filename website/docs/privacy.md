@@ -32,7 +32,8 @@ DockSec is designed so you always know what leaves your machine.
   tokens, API keys, private key blocks) are masked before content is sent to
   the AI provider, also when they are command arguments such as
   `--password value`. Key names stay visible, so exposed credentials are still
-  flagged. `--no-redact` opts out.
+  flagged. `--no-redact` opts out. A Compose file that is
+  not valid YAML is not sent, because its secrets cannot be located.
 - **Fully local AI is supported.** `--provider ollama` keeps the AI pass on
   your own hardware. `--scan-only` or `--offline` skips it entirely.
 - **Docker Scout sends package metadata.** If Docker Scout is installed, a scan
