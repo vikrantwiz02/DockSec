@@ -71,6 +71,10 @@ chains](./exploit-chains) are detected:
 docksec --compose docker-compose.yml --scan-only
 ```
 
+Without a path, `--compose` scans the file that `docker compose` would use. That
+is the first of `compose.yaml`, `compose.yml`, `docker-compose.yml` and
+`docker-compose.yaml` in the current directory.
+
 ## Gate a build
 
 ```bash

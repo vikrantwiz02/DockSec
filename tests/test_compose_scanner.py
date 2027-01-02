@@ -723,6 +723,40 @@ def test_get_included_files(tmp_path, include, expected):
     assert scanner.get_included_files() == expected
 
 
+@pytest.mark.parametrize("present, path, expected", [
+    (["docker-compose.yaml", "docker-compose.yml", "compose.yml", "compose.yaml"], [], "compose.yaml"),
+    (["docker-compose.yaml", "docker-compose.yml", "compose.yml"], [], "compose.yml"),
+    (["docker-compose.yaml", "docker-compose.yml"], [], "docker-compose.yml"),
+    (["docker-compose.yaml"], [], "docker-compose.yaml"),
+    (["docker-compose.yml", "compose.yaml"], ["docker-compose.yml"], "docker-compose.yml"),
+])
+def test_cli_scans_the_compose_file_that_compose_uses(
+    tmp_path, mocker, capsys, monkeypatch, present, path, expected
+):
+    monkeypatch.chdir(tmp_path)
+    for name in present:
+        (tmp_path / name).write_text("services:\n  web:\n    image: nginx:1.27\n    privileged: true\n")
+    mocker.patch("docksec.docker_scanner.DockerSecurityScanner._check_tools", return_value=[])
+    scanner = mocker.patch("docksec.compose_scanner.DockerSecurityScanner").return_value
+    scanner.run_image_only_scan.return_value = {
+        "image_scan": {"success": True, "output": ""}, "json_data": []
+    }
+    mocker.patch.dict("os.environ")
+    # The CLI binds its console to capsys's stream; undo that after the test.
+    mocker.patch("docksec.output._console", None)
+    mocker.patch.dict("docksec.output._state")
+    argv = ["docksec", "--compose", *path, "--scan-only", "--offline", "--no-config", "--json"]
+    mocker.patch("sys.argv", argv + ["--output-dir", str(tmp_path)])
+
+    try:
+        cli.main()
+    except SystemExit as exc:
+        assert not exc.code
+
+    findings = json.loads(capsys.readouterr().out)["vulnerabilities"]
+    assert {finding["Target"].split(":")[0] for finding in findings} == {expected}
+
+
 @pytest.mark.parametrize(
     "include, policy, expected_exit",
     [

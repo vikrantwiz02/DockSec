@@ -1061,7 +1061,8 @@ def _main_impl(audit_state: _AuditState) -> int:
         # Auto-detect compose file if needed
         compose_path = args.compose
         if compose_path == 'auto':
-            for name in ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml']:
+            # In the order Compose prefers them.
+            for name in ['compose.yaml', 'compose.yml', 'docker-compose.yml', 'docker-compose.yaml']:
                 if os.path.isfile(name):
                     compose_path = name
                     break
